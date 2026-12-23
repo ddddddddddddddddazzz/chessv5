@@ -71,7 +71,7 @@ function isBrilliant(s,m,next){
 }
 function detect(s,m,next,ks){const p=s.b[m[0]].toLowerCase(),out=[];if(m[3]==='ep')out.push('ep');if(m[2])out.push('promo');if(p==='n'){const a=dirs.n.map(d=>m[1]+d).filter(on).map(i=>next.b[i]).filter(x=>side(x)===next.t).map(x=>x.toLowerCase());if(a.includes('k')&&a.includes('q'))out.push('fork');}if(checked(next)&&!legal(next).length)out.push(p==='r'?'rookmate':'mate');if(isBrilliant(s,m,next))out.push('brilliant');if(ks.join(' ')===legalLine.slice(0,9).join(' '))out.push('legaltrap');if(s.b.join('')===parseFen(smotherFen).b.join('')&&key(m)==='b3g8')out.push('smother');if(ks.join(' ')===opera.slice(0,-2).join(' '))out.push('sac');if(ks.join(' ')===opera.join(' '))out.push('opera');return out;}
 let hist=[parseFen(startFen)],records=[],baseline=1,selected=-1,pending=null,claimed='',flipped=false,sound=true,effects=true,hint='Play a legal move.',audioCtx=null,activeAudio=null,reactionTimer=0,mode='local',peer=null,conn=null,room='',mySide=1,ready=false,netEpoch=0,awaiting=false;const media={};
-const state=()=>hist.at(-1),canPlay=()=>!gameStatus(hist).done&&!claimed&&(mode==='local'||(mode==='practice'&&!practiceBusy&&!practiceDone&&state().t===practiceSide)||(mode==='online'&&ready&&!awaiting&&state().t===mySide));
+const state=()=>hist.at(-1),canPlay=()=>!gameStatus(hist).done&&!claimed&&(!deathBot||mode!=='local'||state().t===1)&&(mode==='local'||(mode==='practice'&&!practiceBusy&&!practiceDone&&state().t===practiceSide)||(mode==='online'&&ready&&!awaiting&&state().t===mySide));
 let brilliantAudio=null,brilliantAudioEpoch=0;
 function stopBrilliantSound(){brilliantAudioEpoch++;if(brilliantAudio){brilliantAudio.pause();brilliantAudio=null;}$('brilliantReplay').hidden=true;}
 function playBrilliantSound(){
@@ -136,171 +136,37 @@ peer.on('open',()=>{if(!live())return;if(isHost)netMessage('Share this code. Wai
 peer.on('connection',c=>{if(!live()||!isHost||conn){c.close();return;}attach(c,true,generation);});peer.on('error',e=>{if(!live())return;clearTimeout(timeout);if(ready){netMessage('Signaling error: '+(e.type||'network error')+'. Current connection may still work.');return;}failNetwork(e.type==='peer-unavailable'?'Room not found. Ask your friend to create a new room.':e.type==='unavailable-id'?'Room code already exists. Create another room.':'Online connection failed: '+(e.type||'network error'));});peer.on('disconnected',()=>{if(live()&&!ready)failNetwork('Signaling disconnected. Please retry.');});}
 function attach(c,isHost,generation){conn=c;const live=()=>generation===netEpoch&&conn===c;c.on('open',()=>{if(!live())return;if(isHost){ready=true;send({type:'start',version:2});netMessage('Opponent connected. You are White.');}else netMessage('Waiting for match start…');roomUI();render();});c.on('data',d=>{if(!live()||!d||typeof d!=='object')return;if(d.type==='start'&&!isHost&&!ready&&d.version===2){ready=true;reset();netMessage('Connected. You are Black.');roomUI();render();return;}if(!ready)return;if(d.type==='move'&&!isHost){const m=d.ply===records.length&&typeof d.move==='string'?legal(state()).find(x=>key(x)===d.move):null;if(!m||gameStatus(hist).done||claimed){failNetwork('Move sync failed. Start a new room.');return;}awaiting=false;commit(m);return;}if(d.type==='request'&&isHost){const m=d.ply===records.length&&state().t===-1&&!claimed&&!gameStatus(hist).done&&typeof d.move==='string'?legal(state()).find(x=>key(x)===d.move):null;if(!m){send({type:'reject'});return;}const ply=records.length;commit(m);send({type:'move',ply,move:key(m)});return;}if(d.type==='reject'&&!isHost){awaiting=false;netMessage('Move rejected. Try again.');render();return;}if(d.type==='resign'&&!claimed&&!gameStatus(hist).done){claimed=(mySide===1?'Black':'White')+' resigned — you win.';selected=-1;pending=null;render();return;}if(d.type==='draw'&&!claimed&&!gameStatus(hist).done&&gameStatus(hist).claim&&state().t===-mySide){claimed='Draw — '+gameStatus(hist).claim;selected=-1;pending=null;render();}});c.on('close',()=>{if(live())failNetwork('Opponent disconnected. Match stopped.');});c.on('error',()=>{if(live())failNetwork('Peer connection failed. Try another room or network.');});}
 function init(){for(let i=0;i<puzzles.length;i++){const o=document.createElement('option');o.value=i;o.textContent=(i+1)+'. '+puzzles[i].name;$('practiceSelect').append(o);}$('practiceTab').onclick=()=>switchMode('practice');$('practiceSelect').onchange=e=>loadPractice(Number(e.target.value));$('practiceHint').onclick=revealPracticeHint;$('practiceRetry').onclick=()=>loadPractice(practiceIndex);$('practiceNext').onclick=()=>loadPractice(practiceIndex+1);$('intensity').onchange=e=>document.documentElement.dataset.intensity=e.target.value;$('movieSkip').onclick=closeMovie;document.addEventListener('keydown',e=>{if(e.key==='Escape'&&!$('movie').hidden)closeMovie();});$('pieceSize').oninput=e=>document.documentElement.style.setProperty('--piece-size',e.target.value+'%');for(const c of challenges){const d=document.createElement('div');d.className='challenge';const i=document.createElement('span');i.className='ico';i.textContent=c.icon;const t=document.createElement('div');t.className='desc';const title=document.createElement('strong');title.textContent=c.name;const h=document.createElement('small');h.textContent=c.hint;t.append(title,h);const b=document.createElement('button');b.textContent='Try';b.onclick=()=>loadChallenge(c);d.append(i,t,b);$('challenges').append(d);}for(const [k,e]of Object.entries(edits)){const o=document.createElement('option');o.value=k;o.textContent=e.name;$('triggerSelect').append(o);}$('newGame').onclick=()=>{reset();flipped=false;render();};$('undo').onclick=()=>{if(mode==='local'&&hist.length>baseline){stopBrilliantSound();stopReaction();hist.pop();records.pop();selected=-1;pending=null;claimed='';render();}};$('flip').onclick=()=>{flipped=!flipped;render();};$('sound').onclick=()=>{sound=!sound;$('sound').textContent='♪ Sound '+(sound?'on':'off');if(sound)unlockAudio();else{stopBrilliantSound();stopReaction();}$('movieVideo').muted=!sound||$('movieLabel').textContent.startsWith('BRILLIANT');};$('effects').onclick=()=>{effects=!effects;$('effects').textContent='✦ Edits '+(effects?'on':'off');if(!effects){stopReaction();closeMovie();$('impactLayer').replaceChildren();$('particles').replaceChildren();}};$('localTab').onclick=()=>switchMode('local');$('onlineTab').onclick=()=>switchMode('online');$('createRoom').onclick=()=>beginRoom(true,randomCode());$('joinRoom').onclick=()=>{const c=$('roomInput').value.trim().toUpperCase();if(!/^[A-Z0-9]{6,12}$/.test(c)){netMessage('Enter the room code.');return;}beginRoom(false,c);};$('roomInput').onkeydown=e=>{if(e.key==='Enter')$('joinRoom').click();};$('leaveRoom').onclick=()=>{disconnect();reset();netMessage('Room closed.');roomUI();render();};$('copyRoom').onclick=async()=>{try{await navigator.clipboard.writeText(room);netMessage('Room code copied.');}catch{netMessage('Copy the displayed room code manually.');}};$('resign').onclick=()=>{if(!confirm('Resign this game?'))return;const color=mode==='online'?mySide:state().t;claimed=(color===1?'White':'Black')+' resigned — '+(color===1?'Black':'White')+' wins.';selected=-1;pending=null;if(mode==='online')send({type:'resign'});render();};$('claim').onclick=()=>{const s=gameStatus(hist);if(!s.claim||s.done)return;claimed='Draw — '+s.claim;selected=-1;pending=null;if(mode==='online')send({type:'draw'});render();};$('studioNav').onclick=()=>{$('studio').open=true;$('studio').scrollIntoView({behavior:'smooth'});};$('help').onclick=()=>$('helpDialog').showModal();function mediaLabel(){const m=media[$('triggerSelect').value]||{};$('mediaStatus').textContent=(m.clip?'Clip: '+m.clip.name:(builtinVideos[$('triggerSelect').value]?'Built-in video':'Default graphic'))+' · '+(m.audio?'Sound: '+m.audio.name:$('triggerSelect').value==='brilliant'?'Your built-in brilliant sound':'Default sound');}$('triggerSelect').onchange=mediaLabel;for(const [id,type]of [['clipFile','clip'],['audioFile','audio']]){$(id).onchange=()=>{const f=$(id).files[0],k=$('triggerSelect').value;if(!f)return;closeMovie();stopReaction();media[k]||={};if(media[k][type])URL.revokeObjectURL(media[k][type].url);media[k][type]={url:URL.createObjectURL(f),type:f.type,name:f.name};$(id).value='';mediaLabel();};}$('clearMedia').onclick=()=>{stopReaction();const k=$('triggerSelect').value;for(const f of Object.values(media[k]||{}))URL.revokeObjectURL(f.url);delete media[k];mediaLabel();};$('preview').onclick=()=>{unlockAudio();reaction($('triggerSelect').value);};document.addEventListener('pointerdown',unlockAudio,{once:true});window.addEventListener('beforeunload',()=>{if(peer)peer.destroy();});mediaLabel();roomUI();render();}
-// === Auth, ELO, Death Note, Challenges ===
-const USERS_KEY = "chessedit_v5_users";
-let currentUser = null;
-let deathNoteMode = false;
-let currentKira = null;
-let botThinking = false;
-const kiras = {
-  higuchi: {name: "Kyosuke Higuchi", elo: 1400, strength: 1, icon: "💼"},
-  misa: {name: "Misa Amane", elo: 1800, strength: 2, icon: "🎀"},
-  mikami: {name: "Teru Mikami", elo: 2400, strength: 3, icon: "📓"},
-  light: {name: "Light Yagami", elo: 2800, strength: 4, icon: "🍎"}
-};
-function loadUsers(){try{return JSON.parse(localStorage.getItem(USERS_KEY)||"{}");}catch{return {};}}
-function saveUsers(u){localStorage.setItem(USERS_KEY, JSON.stringify(u));}
-function simpleHash(p){return btoa(unescape(encodeURIComponent(p)));}
-function updateAuthUI(){
-  const form = $("authForm"), info = $("userInfo");
-  if(currentUser){
-    form.hidden = true; info.hidden = false;
-    $("userName").textContent = currentUser.username;
-    $("userElo").textContent = currentUser.elo;
-    $("eloDisplay").textContent = "ELO " + currentUser.elo;
-  }else{
-    form.hidden = false; info.hidden = true;
-    $("eloDisplay").textContent = "ELO —";
-  }
+
+// V5 extensions: persistent account service, player challenges and Death Note opponents.
+let deathBot=null, deathBotName='', accountToken=localStorage.getItem('ce_token')||'', accountName=localStorage.getItem('ce_user')||'', challengePoll=null;
+const API=()=>localStorage.getItem('ce_api')||'http://localhost:8787';
+async function api(path,body){const r=await fetch(API()+path,{method:body?'POST':'GET',headers:{'Content-Type':'application/json',...(accountToken?{Authorization:'Bearer '+accountToken}:{})},body:body?JSON.stringify(body):undefined});const d=await r.json().catch(()=>({error:'Server response error'}));if(!r.ok)throw Error(d.error||'Request failed');return d;}
+function accountUI(msg){$('accountState').textContent=accountName?'SIGNED IN':'OFFLINE';$('accountMessage').textContent=msg|| (accountName?'Signed in as '+accountName:'Create an account to save your profile and rating.');$('profileInfo').hidden=!accountName;$('profileInfo').textContent=accountName?'♟ '+accountName+' · '+(window.ceRating||1200)+' ELO':'';$('logoutBtn').hidden=!accountName;}
+async function auth(action){const username=$('authUser').value.trim(),password=$('authPass').value;if(!username||!password){accountUI('Enter a username and password.');return;}try{const d=await api('/api/'+action,{username,password});accountToken=d.token;accountName=d.user.username;window.ceRating=d.user.rating;localStorage.setItem('ce_token',accountToken);localStorage.setItem('ce_user',accountName);accountUI('Welcome, '+accountName+' · '+d.user.rating+' ELO');startChallengePolling();}catch(e){accountUI(e.message);}}
+function startChallengePolling(){clearInterval(challengePoll);if(!accountToken)return;const poll=async()=>{try{const d=await api('/api/challenges');$('incomingChallenges').replaceChildren();for(const c of d.challenges){const row=document.createElement('div');row.className='lookup-result-card';row.textContent=c.from+' challenged you';for(const [label,action]of [['Accept','accept'],['Decline','decline']]){const b=document.createElement('button');b.textContent=label;b.onclick=async()=>{try{const x=await api('/api/challenges/'+c.id+'/'+action,{});row.textContent=action==='accept'?'Challenge accepted. Use the private room link/code shared by your opponent.':'Challenge declined.';}catch(e){row.textContent=e.message;}};row.append(b);} $('incomingChallenges').append(row);}}catch(e){} };poll();challengePoll=setInterval(poll,5000);}
+async function lookupPlayer(){const q=$('lookupUser').value.trim();if(!q)return;const box=$('lookupResult');box.textContent='Searching…';try{const d=await api('/api/players/'+encodeURIComponent(q));box.replaceChildren();const card=document.createElement('div');card.className='lookup-result-card';const title=document.createElement('b');title.textContent=d.user.username+' · '+d.user.rating+' ELO';const stats=document.createElement('div');stats.textContent=`${d.user.wins} wins · ${d.user.losses} losses · ${d.user.draws} draws`;const btn=document.createElement('button');btn.textContent='Challenge player';btn.disabled=!accountName||d.user.username===accountName;btn.onclick=async()=>{try{await api('/api/challenges',{to:d.user.username});btn.textContent='Challenge sent';btn.disabled=true;}catch(e){btn.textContent=e.message;}};card.append(title,stats,btn);box.append(card);}catch(e){box.textContent=e.message;}}
+const kiraRoster=[
+{name:'Light Yagami',role:'Strategic · calculated and patient',level:4,style:'light'},
+{name:'Misa Amane',role:'Aggressive · unpredictable attacks',level:2,style:'misa'},
+{name:'Teru Mikami',role:'Relentless · tactical pressure',level:3,style:'mikami'},
+{name:'Kyosuke Higuchi',role:'Opportunistic · material hunter',level:1,style:'higuchi'}
+];
+function openDeathNote(){ $('deathNotePanel').hidden=false; }
+function chooseKira(name){deathBot=kiraRoster.find(x=>x.name===name);deathBotName=name;$('deathNotePanel').hidden=true;disconnect();mode='local';reset();flipped=false;claimed='';hint='You are White. '+name+' is playing Black.';roomUI();render();$('modeBadge').textContent='☠ '+name.toUpperCase();$('topName').textContent=name;$('bottomName').textContent=accountName||'You';$('events').textContent='DEATH NOTE MATCH · '+name.toUpperCase(); }
+function kiraMove(){if(!deathBot||mode!=='local'||gameStatus(hist).done||claimed||state().t!==-1)return;const moves=legal(state());if(!moves.length)return;const scored=moves.map(m=>{const cap=m[3]==='ep'?1:state().b[m[1]]==='.'?0:({p:1,n:3,b:3,r:5,q:9,k:20}[state().b[m[1]].toLowerCase()]||0);let score=cap*2+Math.random()*1.8;if(deathBot.style==='mikami')score+=cap*1.5;if(deathBot.style==='light'&&m[2])score+=5;if(deathBot.style==='misa')score+=Math.random()*2;const nxt=apply(state(),m);if(checked(nxt))score+=2;if(!legal(nxt).length&&checked(nxt))score+=100;return {m,score};}).sort((a,b)=>b.score-a.score);const pick=scored[Math.floor(Math.random()*Math.min(scored.length,deathBot.level===4?2:deathBot.level===3?3:5))].m;commit(pick);const st=gameStatus(hist);if(st.done&&st.text.startsWith('Checkmate'))showBloodScene(); }
+function showBloodScene(){if(!deathBot)return;const n=accountName||$('authUser').value.trim()||'UNKNOWN';$('bloodName').textContent=n.toUpperCase();$('bloodScene').hidden=false;const u=new SpeechSynthesisUtterance('Your name has been written.');u.rate=.78;u.pitch=.55;try{speechSynthesis.cancel();speechSynthesis.speak(u);}catch(e){}}
+function deleteSound(){if(!sound)return;try{unlockAudio();tone(48,180,.0,.38,'sawtooth',.16);if('speechSynthesis'in window){const u=new SpeechSynthesisUtterance('DELETE');u.rate=.72;u.pitch=.55;u.volume=.9;speechSynthesis.speak(u);}}catch(e){}}
+function initExtensions(){
+$('serverUrl').value=localStorage.getItem('ce_api')||'http://localhost:8787';$('saveServer').onclick=()=>{const v=$('serverUrl').value.trim().replace(/\/$/,'');try{new URL(v);localStorage.setItem('ce_api',v);accountUI('Server address saved.');}catch{accountUI('Enter a valid server URL.');}};$('registerBtn').onclick=()=>auth('register');$('loginBtn').onclick=()=>auth('login');$('logoutBtn').onclick=()=>{accountToken='';accountName='';localStorage.removeItem('ce_token');localStorage.removeItem('ce_user');clearInterval(challengePoll);accountUI('Logged out.');};
+$('lookupBtn').onclick=lookupPlayer;$('lookupUser').onkeydown=e=>{if(e.key==='Enter')lookupPlayer();};
+$('deathNoteToggle').onclick=openDeathNote;$('deathBack').onclick=()=>$('deathNotePanel').hidden=true;$('bloodClose').onclick=()=>$('bloodScene').hidden=true;
+for(const bot of kiraRoster){const d=document.createElement('div');d.className='death-bot';const info=document.createElement('div');const b=document.createElement('strong');b.textContent=bot.name;const sm=document.createElement('small');sm.textContent=bot.role+' · Difficulty '+bot.level+'/4';info.append(b,sm);const btn=document.createElement('button');btn.textContent='CHALLENGE';btn.onclick=()=>chooseKira(bot.name);d.append(info,btn);$('deathBots').append(d);}
+if(accountToken){api('/api/me').then(d=>{accountName=d.user.username;window.ceRating=d.user.rating;accountUI('Welcome back · '+d.user.rating+' ELO');startChallengePolling();}).catch(()=>{accountToken='';accountName='';localStorage.removeItem('ce_token');accountUI('Session expired. Log in again.');});}else accountUI();
 }
-function register(){
-  const user = $("authUser").value.trim(), pass = $("authPass").value;
-  if(!user || !pass){$("authStatus").textContent = "Enter username and password."; return;}
-  const users = loadUsers();
-  if(users[user.toLowerCase()]){$("authStatus").textContent = "Username already taken."; return;}
-  users[user.toLowerCase()] = {username: user, hash: simpleHash(pass), elo: 1200, games: 0};
-  saveUsers(users);
-  currentUser = users[user.toLowerCase()];
-  $("authStatus").textContent = "Registered!";
-  updateAuthUI();
-}
-function login(){
-  const user = $("authUser").value.trim(), pass = $("authPass").value;
-  const users = loadUsers();
-  const u = users[user.toLowerCase()];
-  if(!u || u.hash !== simpleHash(pass)){$("authStatus").textContent = "Invalid username or password."; return;}
-  currentUser = u;
-  $("authStatus").textContent = "";
-  updateAuthUI();
-}
-function logout(){currentUser = null; updateAuthUI();}
-function updateElo(opponentElo, win){
-  if(!currentUser) return;
-  const K = 32;
-  const expected = 1 / (1 + Math.pow(10, (opponentElo - currentUser.elo) / 400));
-  const score = win ? 1 : 0;
-  currentUser.elo = Math.round(currentUser.elo + K * (score - expected));
-  currentUser.games = (currentUser.games||0) + 1;
-  const users = loadUsers();
-  users[currentUser.username.toLowerCase()] = currentUser;
-  saveUsers(users);
-  updateAuthUI();
-}
-function playDelete(){
-  if(!sound) return;
-  unlockAudio();
-  const u = new SpeechSynthesisUtterance("DELETE");
-  u.rate = 0.7; u.pitch = 0.5; u.volume = 1;
-  if("speechSynthesis" in window) speechSynthesis.speak(u);
-  tone(80, 30, 0, 0.9, "sawtooth", 0.35);
-  impactNoise(0.1, 0.4, 0.3);
-}
-function showDnCutscene(name){
-  const img = $("dnImage");
-  if(currentKira function showDnCutscene(name){function showDnCutscene(name){ currentKira.name.includes("Light")) img.src = "imagine_images/5605dfc2-bb5c-4ceb-8717-a92a9648b578.jpg";
-  else if(currentKira function showDnCutscene(name){function showDnCutscene(name){ currentKira.name.includes("Mikami")) img.src = "imagine_images/109ff5ff-b381-4532-8158-886b6ef9f239.jpg";
-  else img.src = "imagine_images/5605dfc2-bb5c-4ceb-8717-a92a9648b578.jpg";
-  const el = $("dnCutscene"), text = $("dnBloodText"), char = $("dnChar");
-  text.textContent = name || "YOU";
-  char.textContent = (currentKira ? currentKira.name : "The Death Note") + " writes your name in blood...";
-  el.hidden = false;
-  setTimeout(() => { el.hidden = true; }, 4500);
-}
-function botChooseMove(strength){
-  const moves = legal(state());
-  if(!moves.length) return null;
-  const scored = moves.map(m => {
-    const next = apply(state(), m);
-    let score = Math.random() * (6 - strength);
-    if(checked(next) && !legal(next).length) score += 10000;
-    else if(checked(next)) score += 300 + strength * 50;
-    const cap = state().b[m[1]];
-    if(cap !== ".") score += (material[cap.toLowerCase()] || 0) * (8 + strength);
-    if(m[2]) score += 20;
-    return {m, score};
-  }).sort((a,b) => b.score - a.score);
-  return scored[0].m;
-}
-function startDeathNoteGame(kiraKey){
-  currentKira = kiras[kiraKey];
-  deathNoteMode = true;
-  document.body.classList.add("deathnote");
-  mode = "local";
-  reset();
-  flipped = false;
-  hint = "Challenge " + currentKira.name + " (ELO " + currentKira.elo + "). You are White.";
-  $("modeBadge").textContent = "☠ Death Note · " + currentKira.name;
-  render();
-  // Bot plays as Black, so after white move, bot responds
-}
-function afterMoveDn(){
-  if(!deathNoteMode || botThinking || gameStatus(hist).done) return;
-  if(state().t === -1){
-    botThinking = true;
-    setTimeout(() => {
-      if(!deathNoteMode) { botThinking = false; return; }
-      const m = botChooseMove(currentKira.strength);
-      if(m) commit(m);
-      botThinking = false;
-      const st = gameStatus(hist);
-      if(st.done && st.text.includes("Checkmate") && st.text.includes("Black wins")){
-        showDnCutscene(currentUser ? currentUser.username : "You");
-        if(currentUser) updateElo(currentKira.elo, false);
-      } else if(st.done && st.text.includes("Checkmate") && st.text.includes("White wins")){
-        if(currentUser) updateElo(currentKira.elo, true);
-      }
-    }, 600 + Math.random()*800);
-  }
-}
-// Hook into commit for DN effects
-const originalCommit = commit;
-commit = function(m, quiet=false){
-  const captured = m[3]==="ep" ? (state().t===1?"p":"P") : state().b[m[1]];
-  originalCommit(m, quiet);
-  if(!quiet && deathNoteMode && captured !== ".") playDelete();
-  afterMoveDn();
-};
-// Death Note button
-$("deathNoteBtn").onclick = () => {
-  if(deathNoteMode){
-    deathNoteMode = false;
-    document.body.classList.remove("deathnote");
-    currentKira = null;
-    $("modeBadge").textContent = "● Local game";
-    reset(); render();
-    return;
-  }
-  const choice = prompt("Choose a Kira to challenge:\n1. Higuchi (1400)\n2. Misa (1800)\n3. Mikami (2400)\n4. Light Yagami (2800)", "4");
-  const map = {"1":"higuchi","2":"misa","3":"mikami","4":"light"};
-  const key = map[choice] || "light";
-  startDeathNoteGame(key);
-};
-// Auth buttons
-$("loginBtn").onclick = login;
-$("registerBtn").onclick = register;
-$("logoutBtn").onclick = logout;
-// Challenge button (basic - creates room and shows code for now, or tries peer)
-$("challengeBtn").onclick = () => {
-  const target = $("challengeUser").value.trim();
-  if(!target) { netMessage("Enter a username."); return; }
-  if(!currentUser) { netMessage("Login first to challenge."); return; }
-  netMessage("Looking up " + target + "... (PeerJS presence requires both online)");
-  // For full implementation, connect to peer ID ce-user-target
-  // Prototype: create a room and share
-  const code = randomCode();
-  beginRoom(true, code);
-  netMessage("Challenge sent. Share this code with " + target + ": " + code);
-};
-updateAuthUI();
+const oldInit=init;init=function(){oldInit();initExtensions();};
+// wrap commit for capture DELETE audio and Death Note bot response.
+const oldCommit=commit;commit=function(m,quiet=false){const wasCapture=m[3]==='ep'||state().b[m[1]]!=='.';oldCommit(m,quiet);if(wasCapture&&deathBot&&!quiet)deleteSound();};
+const oldPlay=play;play=function(m){oldPlay(m);if(deathBot&&mode==='local'&&state().t===-1&&!gameStatus(hist).done&&!claimed)setTimeout(kiraMove,520);};
+
 
 if(typeof document!=='undefined')init();
